@@ -220,6 +220,51 @@ int ccs811_envdata_update(const struct device *dev,
 	return rc;
 }
 
+int ccs811_mode_update(const struct device *dev, enum ccs811_measurement_mode mode)
+{
+	struct ccs811_data *drv_data = dev->data;
+	const struct ccs811_config *config = dev->config;
+	int rc;
+	uint8_t mode_val = (uint8_t)mode;
+
+	/* Validate the mode */
+	switch (mode_val) {
+	case CCS811_MODE_IDLE:
+	case CCS811_MODE_IAQ_1SEC:
+	case CCS811_MODE_IAQ_10SEC:
+	case CCS811_MODE_IAQ_60SEC:
+	case CCS811_MODE_IAQ_250MSEC:
+		break;
+	default:
+		LOG_ERR("Invalid CCS811 measurement mode: 0x%02x", mode_val);
+		return -EINVAL;
+	}
+
+	/* Don't change if already in the requested mode */
+	if ((drv_data->mode & CCS811_MODE_MSK) == mode_val) {
+		LOG_DBG("CCS811 already in mode 0x%02x", mode_val);
+		return 0;
+	}
+
+	LOG_INF("CCS811 changing measurement mode from 0x%02x to 0x%02x",
+		drv_data->mode & CCS811_MODE_MSK, mode_val);
+
+	set_wake(dev, true);
+	rc = i2c_reg_write_byte_dt(&config->i2c, CCS811_REG_MEAS_MODE, mode_val);
+	set_wake(dev, false);
+
+	if (rc < 0) {
+		LOG_ERR("Failed to set CCS811 measurement mode: %d", rc);
+		return -EIO;
+	}
+
+	/* Update stored mode, preserving trigger bits */
+	drv_data->mode = (drv_data->mode & ~CCS811_MODE_MSK) | mode_val;
+
+	LOG_INF("CCS811 measurement mode successfully changed to 0x%02x", mode_val);
+	return 0;
+}
+
 static int ccs811_sample_fetch(const struct device *dev,
 			       enum sensor_channel chan)
 {
@@ -525,23 +570,24 @@ static int ccs811_init(const struct device *dev)
 	LOG_INF("App FW %04x", fw_ver);
 	drv_data->app_fw_ver = fw_ver >> 8U;
 
-	/* Configure measurement mode */
-	uint8_t meas_mode = CCS811_MODE_IDLE;
+	/* Configure measurement mode using the standardized function */
+	enum ccs811_measurement_mode meas_mode = CCS811_MEASUREMENT_IDLE;
 #ifdef CONFIG_CCS811_DRIVE_MODE_1
-	meas_mode = CCS811_MODE_IAQ_1SEC;
+	meas_mode = CCS811_MEASUREMENT_1SEC;
 #elif defined(CONFIG_CCS811_DRIVE_MODE_2)
-	meas_mode = CCS811_MODE_IAQ_10SEC;
+	meas_mode = CCS811_MEASUREMENT_10SEC;
 #elif defined(CONFIG_CCS811_DRIVE_MODE_3)
-	meas_mode = CCS811_MODE_IAQ_60SEC;
+	meas_mode = CCS811_MEASUREMENT_60SEC;
 #elif defined(CONFIG_CCS811_DRIVE_MODE_4)
-	meas_mode = CCS811_MODE_IAQ_250MSEC;
+	meas_mode = CCS811_MEASUREMENT_250MSEC;
 #endif
-	if (i2c_reg_write_byte_dt(&config->i2c, CCS811_REG_MEAS_MODE, meas_mode) < 0) {
-		LOG_ERR("Failed to set Measurement mode");
-		ret = -EIO;
+
+	/* Use the centralized mode update function for consistency */
+	ret = ccs811_mode_update(dev, meas_mode);
+	if (ret < 0) {
+		LOG_ERR("Failed to set initial measurement mode");
 		goto out;
 	}
-	drv_data->mode = meas_mode;
 
 	/* Check for error */
 	status = fetch_status(dev);

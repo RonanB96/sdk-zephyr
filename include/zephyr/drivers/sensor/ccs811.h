@@ -22,6 +22,10 @@ extern "C" {
 #include <zephyr/device.h>
 #include <zephyr/drivers/sensor.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 /* Status register fields */
 #define CCS811_STATUS_ERROR             BIT(0)
 #define CCS811_STATUS_DATA_READY        BIT(3)
@@ -43,6 +47,38 @@ extern "C" {
 #define CCS811_MODE_IAQ_60SEC           0x30
 #define CCS811_MODE_IAQ_250MSEC         0x40
 #define CCS811_MODE_MSK                 0x70
+
+/* Measurement mode enumeration for type safety */
+enum ccs811_measurement_mode {
+	CCS811_MEASUREMENT_IDLE = CCS811_MODE_IDLE,
+	CCS811_MEASUREMENT_1SEC = CCS811_MODE_IAQ_1SEC,
+	CCS811_MEASUREMENT_10SEC = CCS811_MODE_IAQ_10SEC,
+	CCS811_MEASUREMENT_60SEC = CCS811_MODE_IAQ_60SEC,
+	CCS811_MEASUREMENT_250MSEC = CCS811_MODE_IAQ_250MSEC
+};
+
+/**
+ * @brief CCS811 measurement mode enumeration
+ *
+ * Defines the available measurement modes for the CCS811 sensor,
+ * controlling the frequency of air quality measurements and power consumption.
+ */
+enum ccs811_mode {
+	/** No measurements - lowest power consumption */
+	CCS811_MODE_IDLE_ENUM = CCS811_MODE_IDLE,
+
+	/** Measurement every 1 second - highest accuracy and power */
+	CCS811_MODE_IAQ_1SEC_ENUM = CCS811_MODE_IAQ_1SEC,
+
+	/** Measurement every 10 seconds - balanced accuracy and power */
+	CCS811_MODE_IAQ_10SEC_ENUM = CCS811_MODE_IAQ_10SEC,
+
+	/** Measurement every 60 seconds - low power, suitable for background monitoring */
+	CCS811_MODE_IAQ_60SEC_ENUM = CCS811_MODE_IAQ_60SEC,
+
+	/** Measurement every 250 milliseconds - highest frequency for research/diagnostics */
+	CCS811_MODE_IAQ_250MSEC_ENUM = CCS811_MODE_IAQ_250MSEC,
+};
 
 /** @brief Information collected from the sensor on each fetch. */
 struct ccs811_result_type {
@@ -154,6 +190,24 @@ int ccs811_baseline_update(const struct device *dev, uint16_t baseline);
 int ccs811_envdata_update(const struct device *dev,
 			  const struct sensor_value *temperature,
 			  const struct sensor_value *humidity);
+
+/**
+ * @brief Change the CCS811 measurement mode.
+ *
+ * This allows dynamic switching between different measurement intervals:
+ * - CCS811_MODE_IDLE: No measurements
+ * - CCS811_MODE_IAQ_1SEC: Measurement every 1 second
+ * - CCS811_MODE_IAQ_10SEC: Measurement every 10 seconds
+ * - CCS811_MODE_IAQ_60SEC: Measurement every 60 seconds
+ * - CCS811_MODE_IAQ_250MSEC: Measurement every 250 milliseconds
+ *
+ * @param dev Pointer to the sensor device
+ *
+ * @param mode the new measurement mode (one of CCS811_MODE_* constants or enum ccs811_measurement_mode)
+ *
+ * @return 0 if successful, negative errno code if failure.
+ */
+int ccs811_mode_update(const struct device *dev, enum ccs811_measurement_mode mode);
 
 #ifdef __cplusplus
 }
