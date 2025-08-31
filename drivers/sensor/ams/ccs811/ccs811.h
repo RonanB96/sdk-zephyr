@@ -72,6 +72,7 @@ struct ccs811_data {
 	struct ccs811_result_type result;
 	uint8_t mode;
 	uint8_t app_fw_ver;
+	uint8_t wake_ref_count;  /* Reference counter for wake pin management */
 };
 
 struct ccs811_config {

@@ -23,13 +23,33 @@ LOG_MODULE_REGISTER(CCS811, CONFIG_SENSOR_LOG_LEVEL);
 
 static void set_wake(const struct device *dev, bool enable)
 {
+	struct ccs811_data *drv_data = dev->data;
 	const struct ccs811_config *config = dev->config;
 
-	gpio_pin_set_dt(&config->wake_gpio, enable);
+	if (!config->wake_gpio.port) {
+		return;  /* No wake GPIO configured */
+	}
+
 	if (enable) {
-		k_busy_wait(50);        /* t_WAKE = 50 us */
+		/* Increment reference count */
+		drv_data->wake_ref_count++;
+
+		/* Only assert wake pin on first reference */
+		if (drv_data->wake_ref_count == 1) {
+			gpio_pin_set_dt(&config->wake_gpio, true);
+			k_busy_wait(50);        /* t_WAKE = 50 us */
+		}
 	} else {
-		k_busy_wait(20);        /* t_DWAKE = 20 us */
+		/* Decrement reference count */
+		if (drv_data->wake_ref_count >= 1) {
+			drv_data->wake_ref_count--;
+
+			/* Only deassert wake pin when reference count reaches zero */
+			if (drv_data->wake_ref_count == 0) {
+				gpio_pin_set_dt(&config->wake_gpio, false);
+				k_busy_wait(20);        /* t_DWAKE = 20 us */
+			}
+		}
 	}
 }
 
@@ -43,8 +63,11 @@ static int fetch_status(const struct device *dev)
 	uint8_t status;
 	int rv;
 
+	set_wake(dev, true);
+
 	if (i2c_reg_read_byte_dt(&config->i2c, CCS811_REG_STATUS, &status) < 0) {
 		LOG_ERR("Failed to read Status register");
+		set_wake(dev, false);
 		return -EIO;
 	}
 
@@ -54,12 +77,14 @@ static int fetch_status(const struct device *dev)
 
 		if (i2c_reg_read_byte_dt(&config->i2c, CCS811_REG_ERROR_ID, &error_id) < 0) {
 			LOG_ERR("Failed to read ERROR_ID register");
+			set_wake(dev, false);
 			return -EIO;
 		}
 
 		rv |= (error_id << 8);
 	}
 
+	set_wake(dev, false);
 	return rv;
 }
 
@@ -385,10 +410,13 @@ static int switch_to_app_mode(const struct device *dev)
 
 	buf = CCS811_REG_APP_START;
 	/* Set the device to application mode */
+	set_wake(dev, true);
 	if (i2c_write_dt(&config->i2c, &buf, 1) < 0) {
 		LOG_ERR("Failed to set Application mode");
+		set_wake(dev, false);
 		return -EIO;
 	}
+	set_wake(dev, false);
 
 	k_msleep(1);             /* t_APP_START */
 	status = fetch_status(dev);
@@ -476,6 +504,9 @@ static int ccs811_init(const struct device *dev)
 	uint8_t cmd;
 	uint8_t hw_id;
 
+	/* Initialize wake reference counter */
+	drv_data->wake_ref_count = 0;
+
 	if (!device_is_ready(config->i2c.bus)) {
 		LOG_ERR("I2C bus device not ready");
 		return -ENODEV;
@@ -494,7 +525,9 @@ static int ccs811_init(const struct device *dev)
 		 */
 		gpio_pin_configure_dt(&config->wake_gpio, GPIO_OUTPUT_INACTIVE);
 
-		set_wake(dev, true);
+			set_wake(dev, true);
+
+	set_wake(dev, true);
 		k_msleep(1);
 	}
 
